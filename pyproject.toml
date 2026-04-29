@@ -1,0 +1,10 @@
+[project]
+name = "sql-lineage"
+version = "0.1.0"
+description = "Oracle stored procedure SQL lineage explorer"
+requires-python = ">=3.12"
+dependencies = [
+    "flask>=3.1.3",
+    "networkx>=3.6.1",
+    "sqlparse>=0.5.5",
+]

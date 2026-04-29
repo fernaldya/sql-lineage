@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SQL Lineage Explorer</title>
+  <script src="https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0f1117; color: #e2e8f0;
+      height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    }
+    header {
+      display: flex; align-items: center; gap: 16px;
+      padding: 10px 20px;
+      background: #1a1d27; border-bottom: 1px solid #2d3148; flex-shrink: 0;
+    }
+    header h1 { font-size: 15px; font-weight: 600; letter-spacing: .5px; color: #a5b4fc; }
+    .db-tabs { display: flex; gap: 6px; }
+    .db-tab {
+      padding: 5px 14px; border-radius: 20px; border: 1px solid #3d4268;
+      background: transparent; color: #94a3b8; font-size: 12px; cursor: pointer; transition: all .15s;
+    }
+    .db-tab:hover { border-color: #6366f1; color: #a5b4fc; }
+    .db-tab.active { background: #4338ca; border-color: #4338ca; color: #fff; }
+    .search-wrap { margin-left: auto; position: relative; }
+    .search-wrap input {
+      background: #1e2133; border: 1px solid #3d4268; color: #e2e8f0;
+      border-radius: 6px; padding: 5px 10px 5px 30px; font-size: 12px; width: 200px; outline: none;
+    }
+    .search-wrap input:focus { border-color: #6366f1; }
+    .search-wrap .ico {
+      position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+      font-size: 13px; color: #64748b; pointer-events: none;
+    }
+    .main { display: flex; flex: 1; overflow: hidden; }
+    .sidebar {
+      width: 260px; flex-shrink: 0; background: #1a1d27;
+      border-right: 1px solid #2d3148; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .sidebar-header {
+      padding: 10px 14px; font-size: 11px; text-transform: uppercase;
+      letter-spacing: 1px; color: #64748b; border-bottom: 1px solid #2d3148;
+    }
+    .sidebar-body { flex: 1; overflow-y: auto; padding: 8px 0; }
+    .db-section { margin-bottom: 4px; }
+    .db-label {
+      display: flex; align-items: center; gap: 6px; padding: 5px 14px;
+      font-size: 12px; font-weight: 600; color: #a5b4fc; cursor: pointer; user-select: none;
+    }
+    .db-label .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .schema-group { padding-left: 14px; }
+    .schema-label {
+      padding: 3px 12px; font-size: 11px; color: #64748b;
+      text-transform: uppercase; letter-spacing: .8px;
+    }
+    .proc-item {
+      display: flex; align-items: center; gap: 6px;
+      padding: 4px 12px; font-size: 12px; color: #94a3b8;
+      cursor: pointer; border-radius: 4px; margin: 1px 6px; transition: background .1s;
+    }
+    .proc-item:hover { background: #252840; color: #e2e8f0; }
+    .proc-item.selected { background: #1e2040; color: #a5b4fc; }
+    .proc-item .kind-badge {
+      font-size: 9px; padding: 1px 5px; border-radius: 10px;
+      background: #2d3148; color: #6366f1; font-weight: 600; text-transform: uppercase; flex-shrink: 0;
+    }
+    .legend { padding: 10px 14px; border-top: 1px solid #2d3148; font-size: 11px; }
+    .legend-title { color: #64748b; margin-bottom: 6px; text-transform: uppercase; letter-spacing: .8px; }
+    .legend-row { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; color: #94a3b8; }
+    .legend-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .legend-sq { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+    .graph-wrap { flex: 1; position: relative; overflow: hidden; }
+    #graph { width: 100%; height: 100%; }
+    .graph-controls { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
+    .ctrl-btn {
+      background: #1a1d27; border: 1px solid #3d4268; color: #94a3b8;
+      border-radius: 6px; padding: 5px 10px; font-size: 11px; cursor: pointer; transition: all .15s;
+    }
+    .ctrl-btn:hover { border-color: #6366f1; color: #a5b4fc; }
+    .detail-panel {
+      width: 320px; flex-shrink: 0; background: #1a1d27;
+      border-left: 1px solid #2d3148; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .detail-header {
+      padding: 10px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: 1px;
+      color: #64748b; border-bottom: 1px solid #2d3148; display: flex; align-items: center; justify-content: space-between;
+    }
+    .detail-body { flex: 1; overflow-y: auto; padding: 12px 14px; font-size: 12px; }
+    .empty-state { color: #475569; text-align: center; margin-top: 40px; line-height: 1.8; }
+    .detail-section { margin-bottom: 16px; }
+    .detail-section h3 {
+      font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: #64748b; margin-bottom: 6px;
+    }
+    .detail-name { font-size: 14px; font-weight: 600; color: #e2e8f0; margin-bottom: 4px; word-break: break-all; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 10px;
+      font-size: 10px; font-weight: 600; text-transform: uppercase; margin-bottom: 6px;
+    }
+    .badge-proc    { background: #312e81; color: #a5b4fc; }
+    .badge-table   { background: #14532d; color: #86efac; }
+    .badge-insert  { background: #1e3a5f; color: #7dd3fc; }
+    .badge-merge   { background: #3d1a6e; color: #d8b4fe; }
+    .badge-update  { background: #451a03; color: #fcd34d; }
+    .badge-delete  { background: #450a0a; color: #fca5a5; }
+    .meta-row { display: flex; gap: 6px; margin-bottom: 4px; }
+    .meta-key { color: #64748b; min-width: 70px; }
+    .meta-val { color: #cbd5e1; word-break: break-all; }
+    table.mapping-table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    table.mapping-table th {
+      font-size: 10px; text-transform: uppercase; color: #64748b;
+      text-align: left; padding: 3px 4px; border-bottom: 1px solid #2d3148;
+    }
+    table.mapping-table td {
+      padding: 3px 4px; color: #94a3b8; border-bottom: 1px solid #1e2133; vertical-align: top;
+    }
+    table.mapping-table td:first-child { color: #7dd3fc; font-weight: 500; }
+    table.mapping-table td:last-child  { color: #a5b4fc; font-family: monospace; font-size: 11px; }
+    .filter-chip {
+      display: inline-block; background: #1e2133; border: 1px solid #3d4268;
+      border-radius: 4px; padding: 3px 8px; font-size: 11px; font-family: monospace;
+      color: #fbbf24; margin-bottom: 4px; word-break: break-all; width: 100%;
+    }
+    .col-tag {
+      display: inline-block; background: #1e3a5f; color: #7dd3fc;
+      padding: 2px 7px; border-radius: 10px; font-size: 10px; margin: 2px;
+    }
+    .stmt-card {
+      background: #141824; border: 1px solid #2d3148; border-radius: 6px; padding: 10px; margin-bottom: 8px;
+    }
+    .stmt-card-header { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+    .call-item { display: flex; align-items: center; gap: 6px; padding: 4px 0; color: #d8b4fe; font-family: monospace; font-size: 11px; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #3d4268; border-radius: 2px; }
+
+    /* ── View switcher ── */
+    .view-switch { display: flex; gap: 2px; background: #12141e; border-radius: 8px; padding: 3px; flex-shrink: 0; }
+    .view-btn {
+      padding: 4px 14px; border-radius: 6px; border: none;
+      background: transparent; color: #64748b; font-size: 12px; cursor: pointer; transition: all .15s;
+    }
+    .view-btn.active { background: #252840; color: #e2e8f0; }
+
+    /* ── Objects view ── */
+    #objects-view {
+      display: none; flex: 1; overflow: hidden; flex-direction: column;
+    }
+    #objects-view.visible { display: flex; }
+    .obj-toolbar {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 20px; background: #1a1d27; border-bottom: 1px solid #2d3148; flex-shrink: 0;
+    }
+    .obj-filter-tabs { display: flex; gap: 4px; }
+    .obj-filter-tab {
+      padding: 4px 12px; border-radius: 16px; border: 1px solid #3d4268;
+      background: transparent; color: #94a3b8; font-size: 11px; cursor: pointer; transition: all .15s;
+    }
+    .obj-filter-tab:hover { border-color: #6366f1; color: #a5b4fc; }
+    .obj-filter-tab.active { background: #1e2040; border-color: #4338ca; color: #a5b4fc; }
+    .obj-search-wrap { margin-left: auto; position: relative; }
+    .obj-search-wrap input {
+      background: #1e2133; border: 1px solid #3d4268; color: #e2e8f0;
+      border-radius: 6px; padding: 5px 10px 5px 28px; font-size: 12px; width: 220px; outline: none;
+    }
+    .obj-search-wrap input:focus { border-color: #6366f1; }
+    .obj-search-wrap .ico {
+      position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+      font-size: 12px; color: #64748b; pointer-events: none;
+    }
+    .obj-body { flex: 1; overflow-y: auto; padding: 20px; }
+
+    .db-block { margin-bottom: 28px; }
+    .db-block-header {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #2d3148;
+    }
+    .db-block-title { font-size: 15px; font-weight: 600; }
+    .db-block-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .db-count { font-size: 11px; color: #64748b; margin-left: auto; }
+
+    .schema-block { margin-bottom: 18px; padding-left: 4px; }
+    .schema-block-title {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 1px;
+      color: #64748b; margin-bottom: 8px; display: flex; align-items: center; gap: 8px;
+    }
+    .schema-block-title::after {
+      content: ''; flex: 1; height: 1px; background: #1e2133;
+    }
+
+    .obj-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 10px; }
+    .obj-table th {
+      text-align: left; padding: 6px 10px; font-size: 10px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: .8px; color: #64748b;
+      background: #141824; border-bottom: 1px solid #2d3148; position: sticky; top: 0;
+    }
+    .obj-table td { padding: 7px 10px; border-bottom: 1px solid #141824; vertical-align: top; color: #94a3b8; }
+    .obj-table tr:hover td { background: #141824; }
+    .obj-table td.obj-name { color: #e2e8f0; font-weight: 500; }
+    .obj-table td.obj-kind { width: 90px; }
+
+    .tag-list { display: flex; flex-wrap: wrap; gap: 3px; }
+    .tag {
+      display: inline-block; padding: 2px 7px; border-radius: 10px;
+      font-size: 10px; white-space: nowrap;
+    }
+    .tag-src  { background: #14532d20; color: #86efac; border: 1px solid #14532d; }
+    .tag-tgt  { background: #7f1d1d20; color: #fca5a5; border: 1px solid #7f1d1d; }
+    .tag-proc { background: #1e1b4b20; color: #a5b4fc; border: 1px solid #1e1b4b; }
+    .tag-call { background: #3b0764; color: #d8b4fe; border: 1px solid #581c87; }
+    .tag-kind-insert { background: #1e3a5f; color: #7dd3fc; }
+    .tag-kind-merge  { background: #3d1a6e; color: #d8b4fe; }
+    .tag-kind-update { background: #451a03; color: #fcd34d; }
+    .tag-kind-delete { background: #450a0a; color: #fca5a5; }
+
+    .obj-hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>SQL Lineage Explorer</h1>
+  <div class="view-switch">
+    <button class="view-btn active" id="viewGraph">Graph</button>
+    <button class="view-btn" id="viewObjects">Objects</button>
+  </div>
+  <div class="db-tabs" id="dbTabs">
+    <button class="db-tab active" data-db="all">All</button>
+  </div>
+  <div class="search-wrap" id="graphSearchWrap">
+    <span class="ico">⌕</span>
+    <input type="text" id="searchInput" placeholder="Search tables, procedures…">
+  </div>
+</header>
+
+<div class="main" id="graphView">
+  <div class="sidebar">
+    <div class="sidebar-header">Objects</div>
+    <div class="sidebar-body" id="sidebarBody"></div>
+    <div class="legend">
+      <div class="legend-title">Legend</div>
+      <div class="legend-row"><span class="legend-sq" style="background:#4A90E2"></span> dsb procedures</div>
+      <div class="legend-row"><span class="legend-sq" style="background:#7B68EE"></span> dwh procedures</div>
+      <div class="legend-row"><span class="legend-sq" style="background:#E8903A"></span> ops procedures</div>
+      <div class="legend-row"><span class="legend-sq" style="background:#50C878"></span> rpt procedures</div>
+      <div class="legend-row"><span class="legend-dot" style="background:#27AE60"></span> source-only table</div>
+      <div class="legend-row"><span class="legend-dot" style="background:#E74C3C"></span> target-only table</div>
+      <div class="legend-row"><span class="legend-dot" style="background:#F39C12"></span> read + written</div>
+      <div class="legend-row"><span class="legend-dot" style="background:#95A5A6"></span> external table</div>
+    </div>
+  </div>
+
+  <div class="graph-wrap">
+    <div id="graph"></div>
+    <div class="graph-controls">
+      <button class="ctrl-btn" id="btnFit">⊡ Fit</button>
+      <button class="ctrl-btn" id="btnHierarchy">≡ Hierarchical</button>
+      <button class="ctrl-btn" id="btnPhysics">⚛ Physics</button>
+    </div>
+  </div>
+
+  <div class="detail-panel">
+    <div class="detail-header">
+      <span>Details</span>
+      <span id="detailClose" style="cursor:pointer;color:#475569">✕</span>
+    </div>
+    <div class="detail-body" id="detailBody"></div>
+  </div>
+</div>
+
+<!-- ── Objects view ── -->
+<div id="objects-view">
+  <div class="obj-toolbar">
+    <div class="obj-filter-tabs" id="objFilterTabs">
+      <button class="obj-filter-tab active" data-scope="all">All</button>
+    </div>
+    <div class="obj-search-wrap">
+      <span class="ico">⌕</span>
+      <input type="text" id="objSearchInput" placeholder="Filter objects…">
+    </div>
+  </div>
+  <div class="obj-body" id="objBody"></div>
+</div>
+
+<script>
+// ── Util ─────────────────────────────────────────────────────────────────────
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Safe DOM helpers — no raw innerHTML with unescaped data
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'cls') node.className = v;
+    else if (k === 'style') node.style.cssText = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) {
+    if (typeof c === 'string') node.appendChild(document.createTextNode(c));
+    else if (c) node.appendChild(c);
+  }
+  return node;
+}
+function txt(tag, text, attrs = {}) { return el(tag, attrs, [String(text ?? '')]); }
+function div(cls, children = []) { return el('div', { cls }, children); }
+
+// ── State ────────────────────────────────────────────────────────────────────
+let network = null;
+let currentDb = 'all';
+let graphData = { nodes: [], edges: [] };
+let allProcs = [];
+let hierarchyMode = false;
+let physicsEnabled = true;
+
+const DB_COLOURS = { dsb: '#4A90E2', dwh: '#7B68EE', ops: '#E8903A', rpt: '#50C878' };
+
+// ── Bootstrap ─────────────────────────────────────────────────────────────────
+async function init() {
+  showEmpty();
+  const [dbs, procs] = await Promise.all([
+    fetch('/api/databases').then(r => r.json()),
+    fetch('/api/procedures').then(r => r.json()),
+  ]);
+  allProcs = procs;
+  buildTabs(dbs);
+  buildSidebar(procs);
+  buildObjectsFilterTabs(dbs);
+  await loadGraph('all');
+}
+
+// ── Tabs ──────────────────────────────────────────────────────────────────────
+function buildTabs(dbs) {
+  const wrap = document.getElementById('dbTabs');
+  dbs.forEach(db => {
+    const btn = el('button', { cls: 'db-tab', 'data-db': db }, [db]);
+    btn.style.borderColor = DB_COLOURS[db] || '#3d4268';
+    btn.addEventListener('click', () => switchDb(db));
+    wrap.appendChild(btn);
+  });
+  document.querySelector('[data-db="all"]').addEventListener('click', () => switchDb('all'));
+}
+
+function switchDb(db) {
+  currentDb = db;
+  document.querySelectorAll('.db-tab').forEach(b => b.classList.toggle('active', b.dataset.db === db));
+  loadGraph(db);
+}
+
+// ── Sidebar ───────────────────────────────────────────────────────────────────
+function buildSidebar(procs) {
+  const body = document.getElementById('sidebarBody');
+  body.textContent = '';
+
+  const grouped = {};
+  procs.forEach(p => {
+    if (!grouped[p.database]) grouped[p.database] = {};
+    const schema = p.schema || '(default)';
+    if (!grouped[p.database][schema]) grouped[p.database][schema] = [];
+    grouped[p.database][schema].push(p);
+  });
+
+  Object.entries(grouped).sort().forEach(([db, schemas]) => {
+    const sec = div('db-section');
+
+    const dbLabel = div('db-label');
+    const dot = el('span', { cls: 'dot', style: `background:${DB_COLOURS[db] || '#9B9B9B'}` });
+    dbLabel.appendChild(dot);
+    dbLabel.appendChild(document.createTextNode(db));
+    dbLabel.addEventListener('click', () => switchDb(db));
+    sec.appendChild(dbLabel);
+
+    const schemaWrap = div('schema-group');
+    Object.entries(schemas).sort().forEach(([schema, items]) => {
+      schemaWrap.appendChild(txt('div', schema, { cls: 'schema-label' }));
+      items.forEach(p => {
+        const item = div('proc-item');
+        item.dataset.id = p.full_name;
+        const badge = txt('span', p.kind[0], { cls: 'kind-badge' });
+        item.appendChild(badge);
+        item.appendChild(document.createTextNode(p.name));
+        item.addEventListener('click', () => focusNode(p.full_name));
+        schemaWrap.appendChild(item);
+      });
+    });
+
+    sec.appendChild(schemaWrap);
+    body.appendChild(sec);
+  });
+}
+
+// ── Graph ─────────────────────────────────────────────────────────────────────
+async function loadGraph(db) {
+  const url = db === 'all' ? '/api/graph' : `/api/graph/${db}`;
+  graphData = await fetch(url).then(r => r.json());
+  renderGraph();
+}
+
+function graphOptions() {
+  return {
+    physics: {
+      enabled: physicsEnabled,
+      stabilization: { iterations: 200 },
+      barnesHut: { gravitationalConstant: -8000, springLength: 180, springConstant: 0.04 },
+    },
+    layout: hierarchyMode ? {
+      hierarchical: { enabled: true, direction: 'LR', sortMethod: 'directed', levelSeparation: 220, nodeSpacing: 100 }
+    } : { hierarchical: { enabled: false } },
+    edges: {
+      arrows: { to: { enabled: true, scaleFactor: 0.6 } },
+      color: { color: '#3d4268', highlight: '#6366f1', hover: '#6366f1' },
+      font: { size: 10, color: '#64748b', align: 'middle' },
+      smooth: { type: 'dynamic' },
+      width: 1.5, selectionWidth: 3,
+    },
+    nodes: {
+      font: { size: 12 }, borderWidth: 1.5,
+      shadow: { enabled: true, color: 'rgba(0,0,0,0.5)', size: 6 },
+    },
+    interaction: { hover: true, tooltipDelay: 150 },
+  };
+}
+
+function renderGraph() {
+  const container = document.getElementById('graph');
+  const nodes = new vis.DataSet(graphData.nodes);
+  const edges = new vis.DataSet(graphData.edges.map((e, i) => ({ ...e, id: i })));
+  if (network) network.destroy();
+  network = new vis.Network(container, { nodes, edges }, graphOptions());
+
+  network.on('click', ({ nodes: ns, edges: es }) => {
+    if (ns.length > 0) showNodeDetail(ns[0]);
+    else if (es.length > 0) showEdgeDetail(es[0]);
+    else showEmpty();
+    document.querySelectorAll('.proc-item').forEach(el =>
+      el.classList.toggle('selected', el.dataset.id === ns[0]));
+  });
+}
+
+function focusNode(id) {
+  if (!network) return;
+  network.focus(id, { scale: 1.2, animation: { duration: 400, easingFunction: 'easeInOutQuad' } });
+  network.selectNodes([id]);
+  showNodeDetail(id);
+  document.querySelectorAll('.proc-item').forEach(e =>
+    e.classList.toggle('selected', e.dataset.id === id));
+}
+
+// ── Detail panel ──────────────────────────────────────────────────────────────
+function getDetailBody() { return document.getElementById('detailBody'); }
+
+function showEmpty() {
+  const body = getDetailBody();
+  body.textContent = '';
+  body.appendChild(div('empty-state', [
+    document.createTextNode('Click a node or edge'),
+    el('br'),
+    document.createTextNode('to explore its lineage'),
+  ]));
+}
+
+function showNodeDetail(nodeId) {
+  const node = graphData.nodes.find(n => n.id === nodeId);
+  if (!node) return;
+  if (node.group && node.group.startsWith('proc_')) {
+    const proc = allProcs.find(p => p.full_name === nodeId);
+    if (proc) { renderProcDetail(proc); return; }
+  }
+  renderTableDetail(node, nodeId);
+}
+
+function showEdgeDetail(edgeId) {
+  const edge = graphData.edges[edgeId];
+  if (!edge) return;
+  renderEdgeDetail(edge);
+}
+
+// ── Render helpers ────────────────────────────────────────────────────────────
+function sectionHeader(text) {
+  return txt('h3', text, { style: 'font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#64748b;margin:8px 0 4px' });
+}
+
+function metaRow(key, value) {
+  return div('meta-row', [
+    txt('span', key, { cls: 'meta-key' }),
+    txt('span', value, { cls: 'meta-val' }),
+  ]);
+}
+
+function filterChip(text, colour) {
+  const chip = txt('div', text, { cls: 'filter-chip' });
+  if (colour) chip.style.color = colour;
+  return chip;
+}
+
+function renderProcDetail(proc) {
+  const body = getDetailBody();
+  body.textContent = '';
+
+  const sec = div('detail-section', [
+    txt('div', proc.name, { cls: 'detail-name' }),
+    txt('span', proc.kind, { cls: 'badge badge-proc' }),
+    metaRow('Database', proc.database),
+    metaRow('Schema', proc.schema || '—'),
+    metaRow('File', proc.file),
+  ]);
+  body.appendChild(sec);
+
+  if (proc.proc_calls && proc.proc_calls.length > 0) {
+    const callSec = div('detail-section', [sectionHeader('Calls')]);
+    proc.proc_calls.forEach(c => {
+      callSec.appendChild(div('call-item', [document.createTextNode('→ ' + c)]));
+    });
+    body.appendChild(callSec);
+  }
+
+  proc.statements.forEach(stmt => {
+    const card = div('stmt-card');
+
+    const cardHeader = div('stmt-card-header', [
+      txt('span', stmt.kind, { cls: `badge badge-${stmt.kind.toLowerCase()}` }),
+      txt('span', '→ ' + stmt.target, { style: 'color:#94a3b8;font-size:11px' }),
+    ]);
+    card.appendChild(cardHeader);
+
+    if (stmt.sources && stmt.sources.length > 0) {
+      card.appendChild(sectionHeader('Sources'));
+      stmt.sources.forEach(s => {
+        const cols = (stmt.cols_read && stmt.cols_read[s]) ? stmt.cols_read[s] : [];
+        const srcDiv = div('', [
+          txt('div', '📋 ' + s, { style: 'color:#94a3b8;margin-bottom:3px' }),
+        ]);
+        cols.forEach(c => srcDiv.appendChild(txt('span', c, { cls: 'col-tag' })));
+        card.appendChild(srcDiv);
+      });
+    }
+
+    if (stmt.column_mappings && stmt.column_mappings.length > 0) {
+      card.appendChild(sectionHeader('Column Mappings'));
+      const table = el('table', { cls: 'mapping-table' });
+      const thead = el('thead');
+      const hrow = el('tr');
+      ['Target', '←', 'Expression'].forEach(h => hrow.appendChild(txt('th', h)));
+      thead.appendChild(hrow);
+      table.appendChild(thead);
+
+      const tbody = el('tbody');
+      stmt.column_mappings.forEach(([tc, se]) => {
+        const row = el('tr');
+        row.appendChild(txt('td', tc));
+        row.appendChild(txt('td', '←', { style: 'color:#64748b' }));
+        row.appendChild(txt('td', se));
+        tbody.appendChild(row);
+      });
+      table.appendChild(tbody);
+      card.appendChild(table);
+    }
+
+    if (stmt.where_clauses && stmt.where_clauses.length > 0) {
+      card.appendChild(sectionHeader('Filters'));
+      stmt.where_clauses.forEach(f => card.appendChild(filterChip(f)));
+    }
+
+    if (stmt.join_conditions && stmt.join_conditions.length > 0) {
+      card.appendChild(sectionHeader('Join Conditions'));
+      stmt.join_conditions.forEach(j => card.appendChild(filterChip(j, '#a5b4fc')));
+    }
+
+    body.appendChild(card);
+  });
+}
+
+function renderTableDetail(node, nodeId) {
+  const body = getDetailBody();
+  body.textContent = '';
+
+  const tableName = node.table || nodeId.split('::').pop();
+  const tableSchema = node.schema;
+  const tableQualified = tableSchema ? `${tableSchema}.${tableName}` : tableName;
+
+  const writers = allProcs.filter(p =>
+    p.statements.some(s => s.target === tableName || s.target === tableQualified));
+  const readers = allProcs.filter(p =>
+    p.statements.some(s => s.sources && s.sources.some(src =>
+      src === tableName || src === tableQualified)));
+
+  body.appendChild(div('detail-section', [
+    txt('div', tableName, { cls: 'detail-name' }),
+    txt('span', 'TABLE', { cls: 'badge badge-table' }),
+    metaRow('Schema', node.schema || '—'),
+    metaRow('Database', node.database || 'external'),
+  ]));
+
+  if (writers.length > 0) {
+    const sec = div('detail-section', [sectionHeader('Written by')]);
+    writers.forEach(p => {
+      const row = div('call-item', [document.createTextNode('⬅ ' + p.full_name)]);
+      row.style.color = '#f87171';
+      row.style.cursor = 'pointer';
+      row.addEventListener('click', () => focusNode(p.full_name));
+      sec.appendChild(row);
+    });
+    body.appendChild(sec);
+  }
+
+  if (readers.length > 0) {
+    const sec = div('detail-section', [sectionHeader('Read by')]);
+    readers.forEach(p => {
+      const row = div('call-item', [document.createTextNode('➡ ' + p.full_name)]);
+      row.style.color = '#86efac';
+      row.style.cursor = 'pointer';
+      row.addEventListener('click', () => focusNode(p.full_name));
+      sec.appendChild(row);
+    });
+    body.appendChild(sec);
+  }
+
+  if (writers.length === 0 && readers.length === 0) {
+    body.appendChild(txt('div', 'No procedures reference this table in the current view.',
+      { style: 'color:#475569;font-size:12px' }));
+  }
+}
+
+function renderEdgeDetail(edge) {
+  const body = getDetailBody();
+  body.textContent = '';
+
+  body.appendChild(div('detail-section', [
+    txt('div', edge.label || 'Edge', { cls: 'detail-name' }),
+    metaRow('From', edge.from),
+    metaRow('To', edge.to),
+  ]));
+
+  if (edge.columns && edge.columns.length > 0) {
+    if (Array.isArray(edge.columns[0])) {
+      body.appendChild(sectionHeader('Column Mappings'));
+      const table = el('table', { cls: 'mapping-table' });
+      const thead = el('thead');
+      const hrow = el('tr');
+      ['Target', '←', 'Expression'].forEach(h => hrow.appendChild(txt('th', h)));
+      thead.appendChild(hrow);
+      table.appendChild(thead);
+      const tbody = el('tbody');
+      edge.columns.forEach(([tc, se]) => {
+        const row = el('tr');
+        row.appendChild(txt('td', tc));
+        row.appendChild(txt('td', '←', { style: 'color:#64748b' }));
+        row.appendChild(txt('td', se));
+        tbody.appendChild(row);
+      });
+      table.appendChild(tbody);
+      body.appendChild(table);
+    } else {
+      const sec = div('detail-section', [sectionHeader('Columns Read')]);
+      edge.columns.forEach(c => sec.appendChild(txt('span', c, { cls: 'col-tag' })));
+      body.appendChild(sec);
+    }
+  }
+
+  if (edge.filters && edge.filters.length > 0) {
+    const sec = div('detail-section', [sectionHeader('Filters')]);
+    edge.filters.forEach(f => sec.appendChild(filterChip(f)));
+    body.appendChild(sec);
+  }
+}
+
+// ── Controls ──────────────────────────────────────────────────────────────────
+document.getElementById('detailClose').addEventListener('click', () => {
+  showEmpty();
+  if (network) network.unselectAll();
+  document.querySelectorAll('.proc-item').forEach(e => e.classList.remove('selected'));
+});
+
+document.getElementById('btnFit').addEventListener('click', () =>
+  network && network.fit({ animation: true }));
+
+document.getElementById('btnHierarchy').addEventListener('click', function () {
+  hierarchyMode = !hierarchyMode;
+  this.textContent = hierarchyMode ? '⊞ Free' : '≡ Hierarchical';
+  if (network) network.setOptions(graphOptions());
+});
+
+document.getElementById('btnPhysics').addEventListener('click', function () {
+  physicsEnabled = !physicsEnabled;
+  this.textContent = physicsEnabled ? '⚛ Physics' : '⏸ Physics';
+  if (network) network.setOptions({ physics: { enabled: physicsEnabled } });
+});
+
+document.getElementById('searchInput').addEventListener('input', function () {
+  const q = this.value.trim().toLowerCase();
+  if (!network || !q) { if (network) network.unselectAll(); return; }
+  const matching = graphData.nodes
+    .filter(n => n.label.toLowerCase().includes(q) || n.id.toLowerCase().includes(q))
+    .map(n => n.id);
+  network.selectNodes(matching);
+  if (matching.length === 1) focusNode(matching[0]);
+  else if (matching.length > 1) network.fit({ nodes: matching, animation: true });
+});
+
+// ── View switching ────────────────────────────────────────────────────────────
+document.getElementById('viewGraph').addEventListener('click', () => setView('graph'));
+document.getElementById('viewObjects').addEventListener('click', () => setView('objects'));
+
+function setView(v) {
+  const isGraph = v === 'graph';
+  document.getElementById('viewGraph').classList.toggle('active', isGraph);
+  document.getElementById('viewObjects').classList.toggle('active', !isGraph);
+  document.getElementById('graphView').style.display = isGraph ? 'flex' : 'none';
+  document.getElementById('objects-view').classList.toggle('visible', !isGraph);
+  document.getElementById('dbTabs').style.display = isGraph ? 'flex' : 'none';
+  document.getElementById('graphSearchWrap').style.display = isGraph ? 'block' : 'none';
+  if (!isGraph) renderObjectsView(currentObjDb);
+}
+
+// ── Objects view ──────────────────────────────────────────────────────────────
+let currentObjDb = 'all';
+let objSearchQ = '';
+
+function buildObjectsFilterTabs(dbs) {
+  const wrap = document.getElementById('objFilterTabs');
+  wrap.textContent = '';
+  const all = el('button', { cls: 'obj-filter-tab active', 'data-scope': 'all' }, ['All']);
+  all.addEventListener('click', () => switchObjDb('all'));
+  wrap.appendChild(all);
+  dbs.forEach(db => {
+    const btn = el('button', { cls: 'obj-filter-tab', 'data-scope': db }, [db]);
+    btn.style.borderColor = DB_COLOURS[db] || '#3d4268';
+    btn.addEventListener('click', () => switchObjDb(db));
+    wrap.appendChild(btn);
+  });
+}
+
+function switchObjDb(db) {
+  currentObjDb = db;
+  document.querySelectorAll('.obj-filter-tab').forEach(b =>
+    b.classList.toggle('active', b.dataset.scope === db));
+  renderObjectsView(db);
+}
+
+document.getElementById('objSearchInput').addEventListener('input', function () {
+  objSearchQ = this.value.trim().toLowerCase();
+  renderObjectsView(currentObjDb);
+});
+
+function renderObjectsView(filterDb) {
+  const body = document.getElementById('objBody');
+  body.textContent = '';
+
+  // Collect all tables referenced across all procs
+  const tableMap = {}; // key -> { schema, table, writtenBy: [], readBy: [] }
+  allProcs.forEach(p => {
+    p.statements.forEach(s => {
+      // target
+      const tk = s.target;
+      if (!tableMap[tk]) tableMap[tk] = { qualified: tk, writtenBy: [], readBy: [] };
+      if (!tableMap[tk].writtenBy.includes(p.full_name))
+        tableMap[tk].writtenBy.push(p.full_name);
+      // sources
+      (s.sources || []).forEach(src => {
+        if (!tableMap[src]) tableMap[src] = { qualified: src, writtenBy: [], readBy: [] };
+        if (!tableMap[src].readBy.includes(p.full_name))
+          tableMap[src].readBy.push(p.full_name);
+      });
+    });
+  });
+
+  // Group procs by db → schema
+  const grouped = {}; // { db: { schema: { procs: [], tables: [] } } }
+
+  allProcs.forEach(p => {
+    if (filterDb !== 'all' && p.database !== filterDb) return;
+    if (!grouped[p.database]) grouped[p.database] = {};
+    const schema = p.schema || '(default)';
+    if (!grouped[p.database][schema]) grouped[p.database][schema] = { procs: [], tables: new Set() };
+    grouped[p.database][schema].procs.push(p);
+    // collect tables belonging to this schema
+    p.statements.forEach(s => {
+      grouped[p.database][schema].tables.add(s.target);
+    });
+  });
+
+  // Also add tables that don't map to a proc's schema (external tables referenced by filtered procs)
+  // For "all" view, group external tables under their apparent schema
+  const externalTables = {}; // schema_key -> [table_qualified]
+  if (filterDb === 'all') {
+    Object.values(tableMap).forEach(t => {
+      // Find if any proc writes to this table
+      const written = allProcs.find(p => p.statements.some(s => s.target === t.qualified));
+      if (!written) {
+        // external — group by apparent schema
+        const parts = t.qualified.split('.');
+        const schema = parts.length >= 2 ? parts.slice(0, -1).join('.') : '(external)';
+        if (!externalTables[schema]) externalTables[schema] = [];
+        externalTables[schema].push(t.qualified);
+      }
+    });
+  }
+
+  const q = objSearchQ;
+
+  Object.entries(grouped).sort().forEach(([db, schemas]) => {
+    const dbBlock = div('db-block');
+    const dbHeader = div('db-block-header');
+    const dot = el('span', { cls: 'db-block-dot', style: `background:${DB_COLOURS[db] || '#9B9B9B'}` });
+    dbHeader.appendChild(dot);
+    dbHeader.appendChild(txt('span', db, { cls: 'db-block-title', style: `color:${DB_COLOURS[db] || '#e2e8f0'}` }));
+    dbBlock.appendChild(dbHeader);
+
+    Object.entries(schemas).sort().forEach(([schema, { procs, tables }]) => {
+      const schemaBlock = div('schema-block');
+      schemaBlock.appendChild(txt('div', schema, { cls: 'schema-block-title' }));
+
+      // ── Procedures table ──
+      const procRows = procs.filter(p =>
+        !q || p.name.toLowerCase().includes(q) || p.full_name.toLowerCase().includes(q));
+
+      if (procRows.length > 0) {
+        const tbl = el('table', { cls: 'obj-table' });
+        const thead = el('thead');
+        const hr = el('tr');
+        ['Procedure', 'Kind', 'Reads From', 'Writes To', 'Calls'].forEach(h => hr.appendChild(txt('th', h)));
+        thead.appendChild(hr);
+        tbl.appendChild(thead);
+
+        const tbody = el('tbody');
+        procRows.forEach(p => {
+          const row = el('tr');
+
+          // Name
+          const nameCell = txt('td', p.name, { cls: 'obj-name' });
+          nameCell.style.cursor = 'pointer';
+          nameCell.addEventListener('click', () => {
+            setView('graph');
+            setTimeout(() => focusNode(p.full_name), 100);
+          });
+          row.appendChild(nameCell);
+
+          // Kind
+          const kindCell = el('td', { cls: 'obj-kind' });
+          const kinds = [...new Set(p.statements.map(s => s.kind))];
+          const kindWrap = div('tag-list');
+          kinds.forEach(k => kindWrap.appendChild(txt('span', k, { cls: `tag tag-kind-${k.toLowerCase()}` })));
+          kindCell.appendChild(kindWrap);
+          row.appendChild(kindCell);
+
+          // Reads from
+          const srcCell = el('td');
+          const srcWrap = div('tag-list');
+          const allSrcs = [...new Set(p.statements.flatMap(s => s.sources || []))];
+          allSrcs.forEach(s => srcWrap.appendChild(txt('span', s, { cls: 'tag tag-src' })));
+          srcCell.appendChild(srcWrap);
+          row.appendChild(srcCell);
+
+          // Writes to
+          const tgtCell = el('td');
+          const tgtWrap = div('tag-list');
+          const allTgts = [...new Set(p.statements.map(s => s.target))];
+          allTgts.forEach(t => tgtWrap.appendChild(txt('span', t, { cls: 'tag tag-tgt' })));
+          tgtCell.appendChild(tgtWrap);
+          row.appendChild(tgtCell);
+
+          // Calls
+          const callCell = el('td');
+          if (p.proc_calls && p.proc_calls.length > 0) {
+            const callWrap = div('tag-list');
+            p.proc_calls.forEach(c => callWrap.appendChild(txt('span', c, { cls: 'tag tag-call' })));
+            callCell.appendChild(callWrap);
+          }
+          row.appendChild(callCell);
+
+          tbody.appendChild(row);
+        });
+        tbl.appendChild(tbody);
+        schemaBlock.appendChild(tbl);
+      }
+
+      // ── Tables section ──
+      const tblEntries = [...tables].filter(tq =>
+        !q || tq.toLowerCase().includes(q));
+
+      if (tblEntries.length > 0) {
+        const tblabel = txt('div', 'Tables written in this schema', {
+          style: 'font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#64748b;margin:10px 0 6px',
+        });
+        schemaBlock.appendChild(tblabel);
+
+        const ttbl = el('table', { cls: 'obj-table' });
+        const thead2 = el('thead');
+        const hr2 = el('tr');
+        ['Table', 'Written By', 'Read By'].forEach(h => hr2.appendChild(txt('th', h)));
+        thead2.appendChild(hr2);
+        ttbl.appendChild(thead2);
+
+        const tbody2 = el('tbody');
+        tblEntries.sort().forEach(tq => {
+          const info = tableMap[tq] || { writtenBy: [], readBy: [] };
+          const row = el('tr');
+          row.appendChild(txt('td', tq, { cls: 'obj-name' }));
+
+          const wCell = el('td');
+          const wWrap = div('tag-list');
+          info.writtenBy.forEach(p => wWrap.appendChild(txt('span', p, { cls: 'tag tag-proc' })));
+          wCell.appendChild(wWrap);
+          row.appendChild(wCell);
+
+          const rCell = el('td');
+          const rWrap = div('tag-list');
+          info.readBy.forEach(p => rWrap.appendChild(txt('span', p, { cls: 'tag tag-proc' })));
+          rCell.appendChild(rWrap);
+          row.appendChild(rCell);
+
+          tbody2.appendChild(row);
+        });
+        ttbl.appendChild(tbody2);
+        schemaBlock.appendChild(ttbl);
+      }
+
+      if (procRows.length > 0 || tblEntries.length > 0) {
+        dbBlock.appendChild(schemaBlock);
+      }
+    });
+
+    if (dbBlock.children.length > 1) body.appendChild(dbBlock);
+  });
+
+  // External tables block (all-db view only)
+  if (filterDb === 'all' && Object.keys(externalTables).length > 0) {
+    const extBlock = div('db-block');
+    const extHeader = div('db-block-header');
+    extHeader.appendChild(txt('span', 'External / Source Tables', {
+      cls: 'db-block-title', style: 'color:#95A5A6',
+    }));
+    extBlock.appendChild(extHeader);
+
+    Object.entries(externalTables).sort().forEach(([schema, tqList]) => {
+      const filtered = tqList.filter(tq => !q || tq.toLowerCase().includes(q));
+      if (!filtered.length) return;
+      const schemaBlock = div('schema-block');
+      schemaBlock.appendChild(txt('div', schema, { cls: 'schema-block-title' }));
+      const ttbl = el('table', { cls: 'obj-table' });
+      const thead = el('thead');
+      const hr = el('tr');
+      ['Table', 'Read By'].forEach(h => hr.appendChild(txt('th', h)));
+      thead.appendChild(hr);
+      ttbl.appendChild(thead);
+      const tbody = el('tbody');
+      filtered.sort().forEach(tq => {
+        const info = tableMap[tq] || { readBy: [] };
+        const row = el('tr');
+        row.appendChild(txt('td', tq, { cls: 'obj-name' }));
+        const rCell = el('td');
+        const rWrap = div('tag-list');
+        info.readBy.forEach(p => rWrap.appendChild(txt('span', p, { cls: 'tag tag-proc' })));
+        rCell.appendChild(rWrap);
+        row.appendChild(rCell);
+        tbody.appendChild(row);
+      });
+      ttbl.appendChild(tbody);
+      schemaBlock.appendChild(ttbl);
+      extBlock.appendChild(schemaBlock);
+    });
+    if (extBlock.children.length > 1) body.appendChild(extBlock);
+  }
+
+  if (!body.children.length) {
+    body.appendChild(div('empty-state', [document.createTextNode('No objects match the current filter.')]));
+  }
+}
+
+init();
+</script>
+</body>
+</html>
